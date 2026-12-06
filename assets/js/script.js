@@ -1,108 +1,466 @@
 const url = 'https://mp3quran.net/api/v3';
 const language = 'ar';
 
-// ================== GET RECITERS ==================
+const chooseReciter = document.querySelector('#chooseReciter');
+const chooseMoshaf = document.querySelector('#chooseMoshaf');
+const chooseSurah = document.querySelector('#chooseSurah');
+const reciterSearch = document.querySelector('#reciterSearch');
+const surahSearch = document.querySelector('#surahSearch');
+const reciterSuggestions = document.querySelector('#reciterSuggestions');
+const surahSuggestions = document.querySelector('#surahSuggestions');
+const reciterStatus = document.querySelector('#reciterSearchStatus');
+const surahStatus = document.querySelector('#surahSearchStatus');
+
+let reciters = [];
+let surahs = [];
+let surahNamesRequest;
+let currentAudioServer = '';
+let currentAudioSurahIds = [];
+let reciterRequestId = 0;
+let reciterListOpen = false;
+let surahListOpen = false;
+
+function normalizeSearch(value) {
+    return String(value || '')
+        .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+        .replace(/[أإآٱ]/g, 'ا')
+        .replace(/ى/g, 'ي')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLocaleLowerCase('ar');
+}
+
+function setSelectOptions(select, items, placeholder) {
+    const selectedValue = select.value;
+    const placeholderOption = document.createElement('option');
+    placeholderOption.value = '';
+    placeholderOption.textContent = placeholder;
+    select.replaceChildren(placeholderOption);
+
+    items.forEach(item => {
+        const option = document.createElement('option');
+        option.value = String(item.value);
+        option.textContent = item.name;
+        if (item.server) option.dataset.server = item.server;
+        if (item.surahList) option.dataset.surahList = item.surahList;
+        select.appendChild(option);
+    });
+    if (items.some(item => String(item.value) === selectedValue)) select.value = selectedValue;
+}
+
+function setClearButton(input) {
+    input.parentElement.querySelector('.search-clear').hidden = input.value.length === 0;
+}
+
+function bindSearch(input, dropdown, getItems, setOpen, render) {
+    input.addEventListener('focus', () => {
+        setOpen(true);
+        render();
+    });
+    input.addEventListener('input', () => {
+        setOpen(true);
+        setClearButton(input);
+        render();
+    });
+    input.parentElement.querySelector('.search-clear').addEventListener('click', () => {
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+    });
+    dropdown.addEventListener('click', event => {
+        const result = event.target.closest('[data-result-value]');
+        if (!result) return;
+        const item = getItems().find(candidate => String(candidate.value) === result.dataset.resultValue);
+        if (item) item.select();
+    });
+}
+
+function renderSuggestions(input, dropdown, items, isOpen) {
+    const query = normalizeSearch(input.value);
+    const matches = query
+        ? items.filter(item => normalizeSearch(item.name).includes(query))
+        : items;
+    dropdown.replaceChildren();
+
+    if (isOpen) {
+        if (query && matches.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'autocomplete-empty';
+            empty.textContent = 'لا توجد نتائج';
+            dropdown.appendChild(empty);
+        } else {
+            matches.forEach(item => {
+                const result = document.createElement('button');
+                result.type = 'button';
+                result.className = 'autocomplete-option';
+                result.setAttribute('role', 'option');
+                result.dataset.resultValue = String(item.value);
+                result.textContent = item.name;
+                dropdown.appendChild(result);
+            });
+        }
+    }
+    dropdown.hidden = !isOpen;
+    input.setAttribute('aria-expanded', String(isOpen));
+}
+
+function renderReciterSuggestions() {
+    renderSuggestions(reciterSearch, reciterSuggestions, getReciterSuggestionItems(), reciterListOpen);
+}
+
+function renderSurahSuggestions() {
+    renderSuggestions(surahSearch, surahSuggestions, getSurahSuggestionItems(), surahListOpen);
+}
+
+function getReciterSuggestionItems() {
+    return reciters.map(reciter => ({
+        value: reciter.id,
+        name: reciter.name,
+        select: () => {
+            chooseReciter.value = String(reciter.id);
+            reciterSearch.value = reciter.name;
+            setClearButton(reciterSearch);
+            reciterListOpen = false;
+            renderReciterSuggestions();
+            chooseReciter.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }));
+}
+
+function getSurahSuggestionItems() {
+    return surahs.map(surah => ({
+        value: surah.id,
+        name: surah.name,
+        select: () => {
+            chooseSurah.value = String(surah.id);
+            surahSearch.value = surah.name;
+            setClearButton(surahSearch);
+            surahListOpen = false;
+            renderSurahSuggestions();
+            chooseSurah.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }));
+}
+
+bindSearch(reciterSearch, reciterSuggestions, getReciterSuggestionItems, value => { reciterListOpen = value; }, renderReciterSuggestions);
+bindSearch(surahSearch, surahSuggestions, getSurahSuggestionItems, value => { surahListOpen = value; }, renderSurahSuggestions);
+
+document.querySelector('#search-form').addEventListener('submit', event => event.preventDefault());
+document.addEventListener('click', event => {
+    const insideReciterSearch = reciterSearch.parentElement.contains(event.target);
+    const insideSurahSearch = surahSearch.parentElement.contains(event.target);
+    if (!insideReciterSearch && !insideSurahSearch) {
+        reciterListOpen = false;
+        surahListOpen = false;
+        renderReciterSuggestions();
+        renderSurahSuggestions();
+    }
+});
+
+chooseReciter.addEventListener('change', event => {
+    const selected = reciters.find(reciter => String(reciter.id) === event.target.value);
+    if (selected && reciterSearch.value !== selected.name) {
+        reciterSearch.value = selected.name;
+        setClearButton(reciterSearch);
+    }
+    reciterListOpen = false;
+    renderReciterSuggestions();
+    getMoshaf(event.target.value);
+});
+
+chooseMoshaf.addEventListener('change', () => {
+    const selected = chooseMoshaf.options[chooseMoshaf.selectedIndex];
+    currentAudioServer = selected?.dataset.server || '';
+    currentAudioSurahIds = selected?.dataset.surahList ? selected.dataset.surahList.split(',') : [];
+    if (currentAudioServer && chooseSurah.value && currentAudioSurahIds.includes(chooseSurah.value)) {
+        surahStatus.textContent = '';
+        playSurah(chooseSurah.value);
+    } else if (currentAudioServer && chooseSurah.value) {
+        surahStatus.textContent = 'السورة المختارة غير متاحة في هذه الرواية.';
+    } else {
+        surahStatus.textContent = '';
+    }
+});
+
+chooseSurah.addEventListener('change', event => {
+    const selected = surahs.find(surah => String(surah.id) === event.target.value);
+    if (selected && surahSearch.value !== selected.name) {
+        surahSearch.value = selected.name;
+        setClearButton(surahSearch);
+    }
+    surahListOpen = false;
+    renderSurahSuggestions();
+    if (currentAudioServer && selected && currentAudioSurahIds.includes(String(selected.id))) {
+        surahStatus.textContent = '';
+        playSurah(selected.id);
+    } else if (currentAudioServer && selected) {
+        surahStatus.textContent = 'السورة المختارة غير متاحة في هذه الرواية.';
+    } else if (selected) {
+        surahStatus.textContent = 'تم اختيار السورة. اختر قارئاً ورواية لتشغيلها.';
+    }
+});
+
 async function getReciters() {
-    const chooseReciter = document.querySelector('#chooseReciter');
-
-    const res = await fetch(`${url}/reciters?language=${language}`);
-    const data = await res.json();
-
-    chooseReciter.innerHTML = `<option value="">اختر القارئ</option>`;
-
-    data.reciters.forEach(reciter => {
-        chooseReciter.innerHTML += `
-            <option value="${reciter.id}">
-                ${reciter.name}
-            </option>`;
-    });
-
-    chooseReciter.onchange = e => {
-        getMoshaf(e.target.value);
-    };
-}
-
-getReciters();
-
-
-// ================== GET MOSHAF ==================
-async function getMoshaf(reciter) {
-    const chooseMoshaf = document.querySelector('#chooseMoshaf');
-
-    const res = await fetch(`${url}/reciters?language=${language}&reciter=${reciter}`);
-    const data = await res.json();
-
-    const moshafs = data.reciters[0].moshaf;
-
-    chooseMoshaf.innerHTML = `<option value="">اختر الرواية</option>`;
-
-    moshafs.forEach(moshaf => {
-        chooseMoshaf.innerHTML += `
-            <option 
-                value="${moshaf.id}"
-                data-server="${moshaf.server}"
-                data-surah-list="${moshaf.surah_list}">
-                ${moshaf.name}
-            </option>`;
-    });
-
-    chooseMoshaf.onchange = e => {
-        const selected = chooseMoshaf.options[chooseMoshaf.selectedIndex];
-
-        const server = selected.dataset.server;
-        const surahList = selected.dataset.surahList;
-
-        if (server && surahList) {
-            getSurah(server, surahList);
-        }
-    };
-}
-
-
-// ================== GET SURAH ==================
-async function getSurah(surahServer, surahList) {
-    const chooseSurah = document.querySelector('#chooseSurah');
-
-    const res = await fetch(`${url}/suwar`);
-    const data = await res.json();
-
-    const surahNames = data.suwar;
-    const surahArray = surahList.split(',');
-
-    chooseSurah.innerHTML = `<option value="">اختر السورة</option>`;
-
-    surahArray.forEach(surah => {
-        const padSurah = surah.padStart(3, '0');
-
-        const surahData = surahNames.find(s => s.id == surah);
-
-        if (surahData) {
-            chooseSurah.innerHTML += `
-                <option value="${surahServer}${padSurah}.mp3">
-                    ${surahData.name}
-                </option>`;
-        }
-    });
-
-        chooseSurah.addEventListener('change', e => {
-            const selectedSurah = chooseSurah.options[chooseSurah.selectedIndex]
-            playSurah(selectedSurah.value)
-        });
-}
-function playSurah(surahmp3) {
-    const audioPlayer = document.querySelector('#audioPlayer');
-    audioPlayer.src = surahmp3;
-    audioPlayer.play();
-
-}
-function playLive(channel) {
-    if (Hls.isSupported()) {
-        var video = document.getElementById('livePlayer');
-        var hls = new Hls();
-        hls.loadSource(channel);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, function () {
-            video.play();
-        });
+    chooseReciter.disabled = true;
+    reciterSearch.disabled = true;
+    reciterStatus.textContent = 'جارٍ تحميل القراء...';
+    setSelectOptions(chooseReciter, [], 'جارٍ تحميل القراء...');
+    try {
+        const response = await fetch(`${url}/reciters?language=${language}`);
+        if (!response.ok) throw new Error(`Reciters request failed (${response.status})`);
+        const data = await response.json();
+        reciters = Array.isArray(data.reciters) ? data.reciters : [];
+        setSelectOptions(chooseReciter, reciters.map(item => ({ value: item.id, name: item.name })), 'اختر القارئ');
+        chooseReciter.disabled = false;
+        reciterSearch.disabled = false;
+        reciterStatus.textContent = reciters.length ? '' : 'لا توجد أسماء قراء متاحة.';
+        renderReciterSuggestions();
+    } catch (error) {
+        setSelectOptions(chooseReciter, [], 'تعذر تحميل القراء');
+        reciterStatus.textContent = 'تعذر تحميل القراء. تحقق من الاتصال ثم أعد المحاولة.';
+        console.error(error);
     }
 }
+
+function getSurahNames() {
+    if (!surahNamesRequest) {
+        surahNamesRequest = fetch(`${url}/suwar`).then(response => {
+            if (!response.ok) throw new Error(`Surah names request failed (${response.status})`);
+            return response.json();
+        }).then(data => Array.isArray(data.suwar) ? data.suwar : []).catch(error => {
+            surahNamesRequest = null;
+            throw error;
+        });
+    }
+    return surahNamesRequest;
+}
+
+async function loadSurahs() {
+    surahSearch.disabled = true;
+    surahStatus.textContent = 'جارٍ تحميل السور...';
+    setSelectOptions(chooseSurah, [], 'جارٍ تحميل السور...');
+    try {
+        surahs = await getSurahNames();
+        setSelectOptions(chooseSurah, surahs.map(item => ({ value: item.id, name: item.name })), 'اختر السورة');
+        surahSearch.disabled = false;
+        surahStatus.textContent = surahs.length ? '' : 'لا توجد أسماء سور متاحة.';
+        renderSurahSuggestions();
+    } catch (error) {
+        setSelectOptions(chooseSurah, [], 'تعذر تحميل السور');
+        surahStatus.textContent = 'تعذر تحميل السور. تحقق من الاتصال ثم أعد المحاولة.';
+        console.error(error);
+    }
+}
+
+async function getMoshaf(reciter) {
+    const requestId = ++reciterRequestId;
+    currentAudioServer = '';
+    currentAudioSurahIds = [];
+    reciterStatus.textContent = '';
+    setSelectOptions(chooseMoshaf, [], reciter ? 'جارٍ تحميل الروايات...' : 'اختر الرواية');
+    if (!reciter) return;
+
+    try {
+        const response = await fetch(`${url}/reciters?language=${language}&reciter=${encodeURIComponent(reciter)}`);
+        if (!response.ok) throw new Error(`Recitations request failed (${response.status})`);
+        const data = await response.json();
+        if (requestId !== reciterRequestId) return;
+        const moshafs = data.reciters?.[0]?.moshaf || [];
+        setSelectOptions(chooseMoshaf, moshafs.map(item => ({
+            value: item.id,
+            name: item.name,
+            server: item.server,
+            surahList: item.surah_list
+        })), moshafs.length ? 'اختر الرواية' : 'لا توجد روايات متاحة');
+    } catch (error) {
+        if (requestId !== reciterRequestId) return;
+        setSelectOptions(chooseMoshaf, [], 'تعذر تحميل الروايات');
+        reciterStatus.textContent = 'تعذر تحميل الروايات لهذا القارئ.';
+        console.error(error);
+    }
+}
+
+function playSurah(surahId) {
+    const id = String(surahId).padStart(3, '0');
+    const audioPlayer = document.querySelector('#audioPlayer');
+    if (activeLiveChannel) {
+        stopLiveRequest(true);
+        activeLiveChannel = null;
+        setLiveStatus('idle', 'اختر قناة لبدء البث المباشر.');
+    }
+    audioPlayer.src = `${currentAudioServer}${id}.mp3`;
+    const playback = audioPlayer.play();
+    if (playback && typeof playback.catch === 'function') {
+        playback.catch(error => console.error('Audio playback failed:', error));
+    }
+}
+
+const liveChannels = {
+    quran: {
+        url: 'https://cdn-globecast.akamaized.net/live/eds/saudi_quran/hls_roku/index.m3u8',
+        officialUrl: 'https://aloula.sba.sa/ar/live/quran/'
+    },
+    sunnah: {
+        url: 'https://cdn-globecast.akamaized.net/live/eds/saudi_sunnah/hls_roku/index.m3u8',
+        officialUrl: 'https://aloula.sba.sa/ar/live/sunna/'
+    }
+};
+
+const livePlayer = document.querySelector('#livePlayer');
+const liveStatus = document.querySelector('#liveStatus');
+const liveRetry = document.querySelector('#liveRetry');
+const liveOfficialLink = document.querySelector('#liveOfficialLink');
+let activeLiveChannel = null;
+let activeLiveHls = null;
+let liveConnectTimer = null;
+let liveStallTimer = null;
+let liveHasPlayed = false;
+let recoveredLiveMedia = false;
+let liveWasOffline = false;
+
+function setLiveStatus(state, message) {
+    liveStatus.dataset.state = state;
+    liveStatus.textContent = message;
+    const failed = state === 'error';
+    liveRetry.hidden = !failed;
+    liveOfficialLink.hidden = !failed || !activeLiveChannel;
+}
+
+function clearLiveTimers() {
+    clearTimeout(liveConnectTimer);
+    clearTimeout(liveStallTimer);
+    liveConnectTimer = null;
+    liveStallTimer = null;
+}
+
+function stopLiveRequest(clearVideo) {
+    clearLiveTimers();
+    if (activeLiveHls) {
+        activeLiveHls.destroy();
+        activeLiveHls = null;
+    }
+    if (clearVideo) {
+        livePlayer.pause();
+        livePlayer.removeAttribute('src');
+        livePlayer.load();
+    }
+}
+
+function failLive(message) {
+    stopLiveRequest(true);
+    setLiveStatus('error', message);
+}
+
+function requestLivePlayback() {
+    const channel = liveChannels[activeLiveChannel];
+    if (!channel) return;
+    if (!navigator.onLine) {
+        failLive('لا يوجد اتصال بالإنترنت. أعد المحاولة بعد عودة الاتصال.');
+        return;
+    }
+
+    clearLiveTimers();
+    if (activeLiveHls) {
+        activeLiveHls.destroy();
+        activeLiveHls = null;
+    }
+    livePlayer.pause();
+    livePlayer.removeAttribute('src');
+    livePlayer.load();
+    livePlayer.muted = false;
+    liveHasPlayed = false;
+    recoveredLiveMedia = false;
+    liveOfficialLink.href = channel.officialUrl;
+    setLiveStatus('loading', 'جارٍ الاتصال بالبث المباشر...');
+    liveConnectTimer = setTimeout(() => {
+        failLive('استغرق الاتصال وقتاً أطول من المتوقع. تحقق من الشبكة ثم أعد المحاولة.');
+    }, 20000);
+
+    if (window.Hls && Hls.isSupported()) {
+        const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            manifestLoadingTimeOut: 10000,
+            manifestLoadingMaxRetry: 1,
+            levelLoadingTimeOut: 10000,
+            levelLoadingMaxRetry: 1,
+            fragLoadingTimeOut: 12000,
+            fragLoadingMaxRetry: 2
+        });
+        activeLiveHls = hls;
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (activeLiveHls !== hls) return;
+            livePlayer.play().catch(() => {
+                failLive('تعذر بدء تشغيل الصوت. اضغط إعادة المحاولة أو افتح القناة الرسمية.');
+            });
+        });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (activeLiveHls !== hls || !data.fatal) return;
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredLiveMedia) {
+                recoveredLiveMedia = true;
+                hls.recoverMediaError();
+                return;
+            }
+            failLive('انقطع الاتصال بالبث المباشر. أعد المحاولة أو افتح القناة الرسمية.');
+        });
+        hls.loadSource(channel.url);
+        hls.attachMedia(livePlayer);
+        return;
+    }
+
+    if (livePlayer.canPlayType('application/vnd.apple.mpegurl') || livePlayer.canPlayType('application/x-mpegURL')) {
+        livePlayer.src = channel.url;
+        livePlayer.load();
+        livePlayer.play().catch(() => {
+            failLive('تعذر بدء تشغيل الصوت. اضغط إعادة المحاولة أو افتح القناة الرسمية.');
+        });
+        return;
+    }
+
+    failLive('هذا المتصفح لا يدعم تشغيل بث HLS. افتح القناة على المنصة الرسمية.');
+}
+
+function playLive(channelName) {
+    if (!liveChannels[channelName]) return;
+    document.querySelector('#audioPlayer').pause();
+    activeLiveChannel = channelName;
+    requestLivePlayback();
+}
+
+livePlayer.addEventListener('playing', () => {
+    liveHasPlayed = true;
+    clearLiveTimers();
+    setLiveStatus('playing', 'البث المباشر يعمل الآن.');
+});
+
+livePlayer.addEventListener('waiting', () => {
+    if (!liveHasPlayed || liveStallTimer) return;
+    setLiveStatus('loading', 'جاري استعادة اتصال البث...');
+    liveStallTimer = setTimeout(() => {
+        if (livePlayer.readyState < 3) {
+            failLive('توقف تدفق البث. تحقق من الاتصال ثم أعد المحاولة.');
+        }
+    }, 15000);
+});
+
+livePlayer.addEventListener('error', () => {
+    if (activeLiveChannel && liveStatus.dataset.state !== 'error' && (livePlayer.currentSrc || livePlayer.src)) {
+        failLive('تعذر تحميل البث المباشر. أعد المحاولة أو افتح القناة الرسمية.');
+    }
+});
+
+liveRetry.addEventListener('click', requestLivePlayback);
+
+window.addEventListener('offline', () => {
+    liveWasOffline = Boolean(activeLiveChannel);
+    if (liveWasOffline) failLive('انقطع اتصال الإنترنت. سيعاد الاتصال عند عودة الشبكة.');
+});
+
+window.addEventListener('online', () => {
+    if (!liveWasOffline || !activeLiveChannel) return;
+    liveWasOffline = false;
+    requestLivePlayback();
+});
+
+getReciters();
+loadSurahs();

@@ -1,10 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 
 <head>
 
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+
+    <script src="assets/js/theme.js"></script>
 
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@100;300;400;500;700;900&display=swap"
         rel="stylesheet">
@@ -72,6 +74,10 @@
                             <a class="nav-link" href="about.html">Tafsir</a>
                         </li>
                     </ul>
+                    <button id="themeToggle" class="theme-toggle" type="button" aria-label="تفعيل الوضع الداكن" aria-pressed="false">
+                        <i class="fa fa-moon" aria-hidden="true"></i>
+                        <span>الوضع الداكن</span>
+                    </button>
                 </div>
             </div>
         </nav>
@@ -95,42 +101,54 @@
         <div class="container">
             <div class="row">
                 <div class="col-lg-12">
-                    <form id="search-form" name="gs" method="submit" role="search" action="#">
-                        <div class="row">
-                            <div class="col-lg-4">
+                    <form id="search-form" name="gs" role="search" action="#">
+                        <div class="row g-3">
+                            <div class="col-lg-4 selector-column">
                                 <fieldset>
-                                    <label for="chooseCategory" class="form-label">اختر القارئ</label>
+                                    <label for="chooseReciter" class="form-label">القارئ</label>
+                                    <div class="quran-search">
+                                        <i class="fa fa-search" aria-hidden="true"></i>
+                                        <input id="reciterSearch" class="form-control" type="search" placeholder="ابحث عن قارئ..." aria-label="ابحث عن قارئ" aria-controls="reciterSuggestions" aria-expanded="false" dir="auto" autocomplete="off">
+                                        <button class="search-clear" type="button" aria-label="مسح البحث عن القارئ" hidden>&times;</button>
+                                        <div id="reciterSuggestions" class="autocomplete-list" role="listbox" aria-label="نتائج القراء" hidden></div>
+                                    </div>
+                                    <p id="reciterSearchStatus" class="search-status" role="status" aria-live="polite"></p>
                                     <select name="Category" class="form-select" aria-label="Default select example"
                                         id="chooseReciter" >
 
                                     </select>
                                 </fieldset>
                             </div>
-                            <div class="col-lg-4">
+                            <div class="col-lg-4 selector-column">
                                 <fieldset>
-                                    <label for="chooseMoshaf" class="form-label">اختر الرواية</label>
+                                    <label for="chooseMoshaf" class="form-label">الرواية</label>
                                     <select name="Price" class="form-select" aria-label="Default select example"
                                         id="chooseMoshaf" >
                                     </select>
                                 </fieldset>
                             </div>
-                            <div class="col-lg-4">
+                            <div class="col-lg-4 selector-column">
                                 <fieldset>
-                                    <label for="chooseSurah" class="form-label">اختر السورة</label>
+                                    <label for="chooseSurah" class="form-label">السورة</label>
+                                    <div class="quran-search">
+                                        <i class="fa fa-search" aria-hidden="true"></i>
+                                        <input id="surahSearch" class="form-control" type="search" placeholder="ابحث عن سورة..." aria-label="ابحث عن سورة" aria-controls="surahSuggestions" aria-expanded="false" dir="auto" autocomplete="off">
+                                        <button class="search-clear" type="button" aria-label="مسح البحث عن السورة" hidden>&times;</button>
+                                        <div id="surahSuggestions" class="autocomplete-list" role="listbox" aria-label="نتائج السور" hidden></div>
+                                    </div>
+                                    <p id="surahSearchStatus" class="search-status" role="status" aria-live="polite"></p>
                                     <select name="Plan" class="form-select" aria-label="Default select example"
                                         id="chooseSurah" >
-
                                     </select>
                                 </fieldset>
                             </div>
-                            <div class="col-lg-12">
+                            <div class="col-12 audio-player-column">
                                 <fieldset>
                                     <audio id="audioPlayer" controls autoplay style="width: 100%;max-width:100%">
                                         <source src="" type="audio/ogg">
                                         <source src="" type="audio/mpeg">
                                         Your browser does not support the audio element.
                                     </audio>
-
                                 </fieldset>
                             </div>
                         </div>
@@ -147,17 +165,22 @@
                 <div class="col-lg-12 text-center mb-4">
                     <h2>اختر قناة البث المباشر</h2>
                     <span class="white-button">
-                        <a href="javascript:void(0)" onclick="playLive('https://win.holol.com/live/quran/playlist.m3u8')"> قناة القرآن الكريم</a>
+                        <a href="#livePlayer" onclick="playLive('quran'); return false;"> قناة القرآن الكريم من مكة</a>
                     </span>
                     <span class="white-button">
-                        <a href="javascript:void(0)" onclick="playLive('https://win.holol.com/live/sunnah/playlist.m3u8')"> قناة السنة النبوية</a>
+                        <a href="#livePlayer" onclick="playLive('sunnah'); return false;"> قناة السنة النبوية</a>
                     </span>
                 </div>
-                    <video width="100%" height="500px" controls autoplay muted id="livePlayer">
-    <source src="" type="video/mp4">
-    <source src="" type="video/ogg">
-Your browser does not support the video tag.
-</video>
+                <div class="col-lg-12 live-player-column">
+                    <video controls playsinline preload="none" id="livePlayer" class="live-player">
+                        Your browser does not support the video element.
+                    </video>
+                    <div class="live-player-feedback">
+                        <p id="liveStatus" class="live-status" data-state="idle" role="status" aria-live="polite">اختر قناة لبدء البث المباشر.</p>
+                        <button id="liveRetry" class="live-retry" type="button" hidden>إعادة المحاولة</button>
+                        <a id="liveOfficialLink" class="live-official-link" href="#" target="_blank" rel="noopener noreferrer" hidden>فتح القناة على منصة الأولى الرسمية</a>
+                    </div>
+                </div>
 
                 <div class="col-lg-6 right-map">
                     <div id="map">

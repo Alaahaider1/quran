@@ -16,6 +16,8 @@ let surahs = [];
 let surahNamesRequest;
 let currentAudioServer = '';
 let currentAudioSurahIds = [];
+let currentTracks = null;
+const extraMoshafById = new Map();
 let reciterRequestId = 0;
 let reciterListOpen = false;
 let surahListOpen = false;
@@ -112,6 +114,41 @@ function renderSurahSuggestions() {
     renderSuggestions(surahSearch, surahSuggestions, getSurahSuggestionItems(), surahListOpen);
 }
 
+function getAvailableSurahItems() {
+    if (!currentAudioSurahIds.length) {
+        return surahs.map(surah => ({ value: surah.id, name: surah.name }));
+    }
+    const allowed = new Set(currentAudioSurahIds.map(String));
+    return surahs
+        .filter(surah => allowed.has(String(surah.id)))
+        .map(surah => ({ value: surah.id, name: surah.name }));
+}
+
+function refreshSurahList() {
+    setSelectOptions(chooseSurah, getAvailableSurahItems(), 'اختر السورة');
+    surahSearch.value = '';
+    setClearButton(surahSearch);
+    surahListOpen = false;
+    renderSurahSuggestions();
+}
+
+function moshafSurahIds(item) {
+    const listed = String(item && item.surah_list ? item.surah_list : '').split(',').filter(Boolean);
+    const tracked = item && item.tracks ? Object.keys(item.tracks) : [];
+    return listed.concat(tracked.filter(id => !listed.includes(id)));
+}
+
+function setSurahScopeFromMoshafs(moshafs) {
+    const ids = [];
+    (moshafs || []).forEach(item => {
+        moshafSurahIds(item).forEach(id => {
+            if (!ids.includes(id)) ids.push(id);
+        });
+    });
+    currentAudioSurahIds = ids;
+    refreshSurahList();
+}
+
 function getReciterSuggestionItems() {
     return reciters.map(reciter => ({
         value: reciter.id,
@@ -128,7 +165,7 @@ function getReciterSuggestionItems() {
 }
 
 function getSurahSuggestionItems() {
-    return surahs.map(surah => ({
+    return getAvailableSurahItems().map(surah => ({
         value: surah.id,
         name: surah.name,
         select: () => {
@@ -168,14 +205,28 @@ chooseReciter.addEventListener('change', event => {
     getMoshaf(event.target.value);
 });
 
+function hasAudioSource() {
+    return Boolean(currentAudioServer) || Boolean(currentTracks);
+}
+
 chooseMoshaf.addEventListener('change', () => {
     const selected = chooseMoshaf.options[chooseMoshaf.selectedIndex];
-    currentAudioServer = selected?.dataset.server || '';
-    currentAudioSurahIds = selected?.dataset.surahList ? selected.dataset.surahList.split(',') : [];
-    if (currentAudioServer && chooseSurah.value && currentAudioSurahIds.includes(chooseSurah.value)) {
+    const extra = selected ? extraMoshafById.get(selected.value) : null;
+    currentTracks = extra && extra.tracks ? extra.tracks : null;
+    currentAudioServer = selected?.dataset.server || (extra && extra.server) || '';
+    const listed = selected?.dataset.surahList ? selected.dataset.surahList.split(',') : [];
+    const tracked = currentTracks ? Object.keys(currentTracks) : [];
+    currentAudioSurahIds = listed.concat(tracked.filter(id => !listed.includes(id)));
+    const previousSurah = chooseSurah.value;
+    refreshSurahList();
+    if (hasAudioSource() && previousSurah && currentAudioSurahIds.includes(previousSurah)) {
+        const previous = surahs.find(surah => String(surah.id) === previousSurah);
+        chooseSurah.value = previousSurah;
+        surahSearch.value = previous ? previous.name : '';
+        setClearButton(surahSearch);
         surahStatus.textContent = '';
-        playSurah(chooseSurah.value);
-    } else if (currentAudioServer && chooseSurah.value) {
+        playSurah(previousSurah);
+    } else if (hasAudioSource() && previousSurah) {
         surahStatus.textContent = 'السورة المختارة غير متاحة في هذه الرواية.';
     } else {
         surahStatus.textContent = '';
@@ -190,10 +241,10 @@ chooseSurah.addEventListener('change', event => {
     }
     surahListOpen = false;
     renderSurahSuggestions();
-    if (currentAudioServer && selected && currentAudioSurahIds.includes(String(selected.id))) {
+    if (hasAudioSource() && selected && currentAudioSurahIds.includes(String(selected.id))) {
         surahStatus.textContent = '';
         playSurah(selected.id);
-    } else if (currentAudioServer && selected) {
+    } else if (hasAudioSource() && selected) {
         surahStatus.textContent = 'السورة المختارة غير متاحة في هذه الرواية.';
     } else if (selected) {
         surahStatus.textContent = 'تم اختيار السورة. اختر قارئاً ورواية لتشغيلها.';
@@ -210,6 +261,7 @@ async function getReciters() {
         if (!response.ok) throw new Error(`Reciters request failed (${response.status})`);
         const data = await response.json();
         reciters = Array.isArray(data.reciters) ? data.reciters : [];
+        reciters = reciters.concat(window.QURAN_EXTRA_RECITERS || []);
         setSelectOptions(chooseReciter, reciters.map(item => ({ value: item.id, name: item.name })), 'اختر القارئ');
         chooseReciter.disabled = false;
         reciterSearch.disabled = false;
@@ -241,7 +293,7 @@ async function loadSurahs() {
     setSelectOptions(chooseSurah, [], 'جارٍ تحميل السور...');
     try {
         surahs = await getSurahNames();
-        setSelectOptions(chooseSurah, surahs.map(item => ({ value: item.id, name: item.name })), 'اختر السورة');
+        setSelectOptions(chooseSurah, getAvailableSurahItems(), 'اختر السورة');
         surahSearch.disabled = false;
         surahStatus.textContent = surahs.length ? '' : 'لا توجد أسماء سور متاحة.';
         renderSurahSuggestions();
@@ -256,9 +308,28 @@ async function getMoshaf(reciter) {
     const requestId = ++reciterRequestId;
     currentAudioServer = '';
     currentAudioSurahIds = [];
+    currentTracks = null;
     reciterStatus.textContent = '';
     setSelectOptions(chooseMoshaf, [], reciter ? 'جارٍ تحميل الروايات...' : 'اختر الرواية');
+    chooseSurah.value = '';
+    surahStatus.textContent = '';
+    refreshSurahList();
     if (!reciter) return;
+
+    const extraReciter = (window.QURAN_EXTRA_RECITERS || []).find(item => String(item.id) === String(reciter));
+    if (extraReciter) {
+        const extraMoshafs = extraReciter.moshaf || [];
+        extraMoshafById.clear();
+        extraMoshafs.forEach(item => extraMoshafById.set(String(item.id), item));
+        setSelectOptions(chooseMoshaf, extraMoshafs.map(item => ({
+            value: item.id,
+            name: item.name,
+            server: item.server,
+            surahList: item.surah_list
+        })), extraMoshafs.length ? 'اختر الرواية' : 'لا توجد روايات متاحة');
+        setSurahScopeFromMoshafs(extraMoshafs);
+        return;
+    }
 
     try {
         const response = await fetch(`${url}/reciters?language=${language}&reciter=${encodeURIComponent(reciter)}`);
@@ -272,6 +343,7 @@ async function getMoshaf(reciter) {
             server: item.server,
             surahList: item.surah_list
         })), moshafs.length ? 'اختر الرواية' : 'لا توجد روايات متاحة');
+        setSurahScopeFromMoshafs(moshafs);
     } catch (error) {
         if (requestId !== reciterRequestId) return;
         setSelectOptions(chooseMoshaf, [], 'تعذر تحميل الروايات');
@@ -281,14 +353,17 @@ async function getMoshaf(reciter) {
 }
 
 function playSurah(surahId) {
-    const id = String(surahId).padStart(3, '0');
+    const key = String(surahId);
+    const direct = currentTracks ? currentTracks[key] : '';
+    if (!direct && !currentAudioServer) return;
+    const id = key.padStart(3, '0');
     const audioPlayer = document.querySelector('#audioPlayer');
     if (activeLiveChannel) {
         stopLiveRequest(true);
         activeLiveChannel = null;
         setLiveStatus('idle', 'اختر قناة لبدء البث المباشر.');
     }
-    audioPlayer.src = `${currentAudioServer}${id}.mp3`;
+    audioPlayer.src = direct || `${currentAudioServer}${id}.mp3`;
     const playback = audioPlayer.play();
     if (playback && typeof playback.catch === 'function') {
         playback.catch(error => console.error('Audio playback failed:', error));

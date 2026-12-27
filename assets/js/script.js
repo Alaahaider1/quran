@@ -21,15 +21,54 @@ const extraMoshafById = new Map();
 let reciterRequestId = 0;
 let reciterListOpen = false;
 let surahListOpen = false;
+let reciterSelectItems = [];
+let selectedReciterId = '';
+let selectedSurahId = '';
+let suggestionSelecting = false;
 
 function normalizeSearch(value) {
     return String(value || '')
         .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
         .replace(/[أإآٱ]/g, 'ا')
         .replace(/ى/g, 'ي')
+        .replace(/ة/g, 'ه')
+        .replace(/ؤ/g, 'و')
+        .replace(/ئ/g, 'ي')
         .trim()
         .replace(/\s+/g, ' ')
         .toLocaleLowerCase('ar');
+}
+
+function searchQuery(value) {
+    return normalizeSearch(value).replace(/^(سوره|سورة)\s+/, '');
+}
+
+function matchesSearch(name, query) {
+    if (!query) return true;
+    const normalizedName = normalizeSearch(name);
+    if (normalizedName.includes(query)) return true;
+    const compactName = normalizedName.replace(/\s+/g, '');
+    const compactQuery = query.replace(/\s+/g, '');
+    return Boolean(compactQuery) && compactName.includes(compactQuery);
+}
+
+function filterBySearch(items, value) {
+    const query = searchQuery(value);
+    if (!query) return items;
+    const matched = items.filter(item => matchesSearch(item.name, query));
+    return matched.sort((a, b) => {
+        const aStarts = normalizeSearch(a.name).startsWith(query) ? 0 : 1;
+        const bStarts = normalizeSearch(b.name).startsWith(query) ? 0 : 1;
+        return aStarts - bStarts;
+    });
+}
+
+function resultCountLabel(count) {
+    if (!count) return 'لا توجد نتائج';
+    if (count === 1) return 'نتيجة واحدة';
+    if (count === 2) return 'نتيجتان';
+    if (count <= 10) return count + ' نتائج';
+    return count + ' نتيجة';
 }
 
 function setSelectOptions(select, items, placeholder) {
@@ -54,41 +93,15 @@ function setClearButton(input) {
     input.parentElement.querySelector('.search-clear').hidden = input.value.length === 0;
 }
 
-function bindSearch(input, dropdown, getItems, setOpen, render) {
-    input.addEventListener('focus', () => {
-        setOpen(true);
-        render();
-    });
-    input.addEventListener('input', () => {
-        setOpen(true);
-        setClearButton(input);
-        render();
-    });
-    input.parentElement.querySelector('.search-clear').addEventListener('click', () => {
-        input.value = '';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.focus();
-    });
-    dropdown.addEventListener('click', event => {
-        const result = event.target.closest('[data-result-value]');
-        if (!result) return;
-        const item = getItems().find(candidate => String(candidate.value) === result.dataset.resultValue);
-        if (item) item.select();
-    });
-}
-
-function renderSuggestions(input, dropdown, items, isOpen) {
-    const query = normalizeSearch(input.value);
-    const matches = query
-        ? items.filter(item => normalizeSearch(item.name).includes(query))
-        : items;
+function renderSuggestions(input, dropdown, items, isOpen, emptyText) {
+    const matches = filterBySearch(items, input.value);
     dropdown.replaceChildren();
 
     if (isOpen) {
-        if (query && matches.length === 0) {
+        if (matches.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'autocomplete-empty';
-            empty.textContent = 'لا توجد نتائج';
+            empty.textContent = emptyText || 'لا توجد نتائج';
             dropdown.appendChild(empty);
         } else {
             matches.forEach(item => {
@@ -106,12 +119,53 @@ function renderSuggestions(input, dropdown, items, isOpen) {
     input.setAttribute('aria-expanded', String(isOpen));
 }
 
-function renderReciterSuggestions() {
-    renderSuggestions(reciterSearch, reciterSuggestions, getReciterSuggestionItems(), reciterListOpen);
+function closeOtherSearch(input) {
+    if (input === reciterSearch) {
+        surahListOpen = false;
+        renderSurahSuggestions();
+    } else {
+        reciterListOpen = false;
+        renderReciterSuggestions();
+    }
 }
 
-function renderSurahSuggestions() {
-    renderSuggestions(surahSearch, surahSuggestions, getSurahSuggestionItems(), surahListOpen);
+function bindSearch(input, dropdown, getItems, setOpen, render, applyFilter) {
+    const sync = () => {
+        setClearButton(input);
+        applyFilter(input.value);
+        render();
+    };
+    input.addEventListener('focus', () => {
+        closeOtherSearch(input);
+        setOpen(true);
+        sync();
+    });
+    input.addEventListener('input', () => {
+        setOpen(true);
+        sync();
+    });
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const items = filterBySearch(getItems(), input.value);
+            if (items.length) items[0].select();
+        } else if (event.key === 'Escape') {
+            setOpen(false);
+            render();
+        }
+    });
+    input.parentElement.querySelector('.search-clear').addEventListener('click', () => {
+        input.value = '';
+        setOpen(false);
+        sync();
+        input.focus();
+    });
+    dropdown.addEventListener('click', event => {
+        const result = event.target.closest('[data-result-value]');
+        if (!result) return;
+        const item = getItems().find(candidate => String(candidate.value) === result.dataset.resultValue);
+        if (item) item.select();
+    });
 }
 
 function getAvailableSurahItems() {
@@ -125,10 +179,11 @@ function getAvailableSurahItems() {
 }
 
 function refreshSurahList() {
-    setSelectOptions(chooseSurah, getAvailableSurahItems(), 'اختر السورة');
+    selectedSurahId = '';
     surahSearch.value = '';
     setClearButton(surahSearch);
     surahListOpen = false;
+    renderSurahSelect('');
     renderSurahSuggestions();
 }
 
@@ -149,38 +204,94 @@ function setSurahScopeFromMoshafs(moshafs) {
     refreshSurahList();
 }
 
+function reciterEmptyMessage() {
+    const query = searchQuery(reciterSearch.value);
+    return query ? 'لا يوجد قارئ مطابق لـ «' + query + '».' : '';
+}
+
+function surahEmptyMessage() {
+    const query = searchQuery(surahSearch.value);
+    if (!query) return '';
+    const outside = surahs.filter(surah => matchesSearch(surah.name, query));
+    if (outside.length === 1) {
+        return '«' + outside[0].name + '» غير متاحة في الرواية المختارة حالياً. اختر رواية أخرى.';
+    }
+    if (outside.length > 1) {
+        return 'غير متاحة في الرواية المختارة: ' + outside.slice(0, 4).map(surah => surah.name).join('، ');
+    }
+    return 'لا توجد سورة مطابقة لـ «' + query + '».';
+}
+
+function renderReciterSuggestions() {
+    renderSuggestions(reciterSearch, reciterSuggestions, getReciterSuggestionItems(), reciterListOpen, reciterEmptyMessage());
+}
+
+function renderSurahSuggestions() {
+    renderSuggestions(surahSearch, surahSuggestions, getSurahSuggestionItems(), surahListOpen, surahEmptyMessage());
+}
+
+function renderReciterSelect(value) {
+    const items = filterBySearch(reciterSelectItems, value);
+    setSelectOptions(chooseReciter, items, items.length ? 'اختر القارئ' : 'لا توجد نتائج مطابقة');
+    if (selectedReciterId && items.some(item => String(item.value) === selectedReciterId)) {
+        chooseReciter.value = selectedReciterId;
+    }
+    reciterStatus.textContent = searchQuery(value) ? resultCountLabel(items.length) : '';
+    return items;
+}
+
+function renderSurahSelect(value) {
+    const items = filterBySearch(getAvailableSurahItems(), value);
+    setSelectOptions(chooseSurah, items, items.length ? 'اختر السورة' : 'لا توجد نتائج مطابقة');
+    if (selectedSurahId && items.some(item => String(item.value) === selectedSurahId)) {
+        chooseSurah.value = selectedSurahId;
+    }
+    surahStatus.textContent = searchQuery(value) ? resultCountLabel(items.length) : '';
+    return items;
+}
+
 function getReciterSuggestionItems() {
-    return reciters.map(reciter => ({
-        value: reciter.id,
+    return reciterSelectItems.map(reciter => ({
+        value: reciter.value,
         name: reciter.name,
         select: () => {
-            chooseReciter.value = String(reciter.id);
+            suggestionSelecting = true;
+            selectedReciterId = String(reciter.value);
+            chooseReciter.value = String(reciter.value);
             reciterSearch.value = reciter.name;
             setClearButton(reciterSearch);
             reciterListOpen = false;
+            renderReciterSelect(reciterSearch.value);
+            chooseReciter.value = String(reciter.value);
             renderReciterSuggestions();
             chooseReciter.dispatchEvent(new Event('change', { bubbles: true }));
+            suggestionSelecting = false;
         }
     }));
 }
 
 function getSurahSuggestionItems() {
     return getAvailableSurahItems().map(surah => ({
-        value: surah.id,
+        value: surah.value,
         name: surah.name,
         select: () => {
-            chooseSurah.value = String(surah.id);
+            suggestionSelecting = true;
+            selectedSurahId = String(surah.value);
+            chooseSurah.value = String(surah.value);
             surahSearch.value = surah.name;
             setClearButton(surahSearch);
             surahListOpen = false;
+            renderSurahSelect(surahSearch.value);
+            chooseSurah.value = String(surah.value);
             renderSurahSuggestions();
             chooseSurah.dispatchEvent(new Event('change', { bubbles: true }));
+            suggestionSelecting = false;
         }
     }));
 }
 
-bindSearch(reciterSearch, reciterSuggestions, getReciterSuggestionItems, value => { reciterListOpen = value; }, renderReciterSuggestions);
-bindSearch(surahSearch, surahSuggestions, getSurahSuggestionItems, value => { surahListOpen = value; }, renderSurahSuggestions);
+bindSearch(reciterSearch, reciterSuggestions, getReciterSuggestionItems, value => { reciterListOpen = value; }, renderReciterSuggestions, renderReciterSelect);
+bindSearch(surahSearch, surahSuggestions, getSurahSuggestionItems, value => { surahListOpen = value; }, renderSurahSuggestions, renderSurahSelect);
 
 document.querySelector('#search-form').addEventListener('submit', event => event.preventDefault());
 document.addEventListener('click', event => {
@@ -195,8 +306,14 @@ document.addEventListener('click', event => {
 });
 
 chooseReciter.addEventListener('change', event => {
+    selectedReciterId = event.target.value || '';
     const selected = reciters.find(reciter => String(reciter.id) === event.target.value);
-    if (selected && reciterSearch.value !== selected.name) {
+    if (!suggestionSelecting) {
+        reciterSearch.value = '';
+        setClearButton(reciterSearch);
+        renderReciterSelect('');
+    }
+    if (selected && suggestionSelecting && reciterSearch.value !== selected.name) {
         reciterSearch.value = selected.name;
         setClearButton(reciterSearch);
     }
@@ -234,8 +351,14 @@ chooseMoshaf.addEventListener('change', () => {
 });
 
 chooseSurah.addEventListener('change', event => {
+    selectedSurahId = event.target.value || '';
     const selected = surahs.find(surah => String(surah.id) === event.target.value);
-    if (selected && surahSearch.value !== selected.name) {
+    if (!suggestionSelecting) {
+        surahSearch.value = '';
+        setClearButton(surahSearch);
+        renderSurahSelect('');
+    }
+    if (selected && suggestionSelecting && surahSearch.value !== selected.name) {
         surahSearch.value = selected.name;
         setClearButton(surahSearch);
     }
@@ -262,7 +385,8 @@ async function getReciters() {
         const data = await response.json();
         reciters = Array.isArray(data.reciters) ? data.reciters : [];
         reciters = reciters.concat(window.QURAN_EXTRA_RECITERS || []);
-        setSelectOptions(chooseReciter, reciters.map(item => ({ value: item.id, name: item.name })), 'اختر القارئ');
+        reciterSelectItems = reciters.map(item => ({ value: item.id, name: item.name }));
+        renderReciterSelect(reciterSearch.value);
         chooseReciter.disabled = false;
         reciterSearch.disabled = false;
         reciterStatus.textContent = reciters.length ? '' : 'لا توجد أسماء قراء متاحة.';
@@ -293,7 +417,7 @@ async function loadSurahs() {
     setSelectOptions(chooseSurah, [], 'جارٍ تحميل السور...');
     try {
         surahs = await getSurahNames();
-        setSelectOptions(chooseSurah, getAvailableSurahItems(), 'اختر السورة');
+        renderSurahSelect(surahSearch.value);
         surahSearch.disabled = false;
         surahStatus.textContent = surahs.length ? '' : 'لا توجد أسماء سور متاحة.';
         renderSurahSuggestions();

@@ -238,6 +238,12 @@ header.nav-scrolled .main-navigation .navbar-nav .nav-item .active { background-
     top: 17px;
 }
 
+.search-form #search-form .quran-search input[type="search"]::-webkit-search-cancel-button,
+.search-form #search-form .quran-search input[type="search"]::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
 .search-form #search-form .search-clear { color: var(--q-muted); }
 .search-form #search-form .search-clear:hover,
 .search-form #search-form .search-clear:focus-visible { background: var(--q-mist); color: var(--q-green); }
